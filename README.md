@@ -48,13 +48,46 @@ aws login --profile main-account
 | `--region <region>` | AWS リージョン | `AWS_REGION`、`AWS_DEFAULT_REGION` または `ap-northeast-1` |
 | `--timeout <duration>` | API 処理全体のタイムアウト | `30m` |
 
+### Organization と OU の違い
+
+Organization は、複数の AWS アカウントをまとめて管理する全体の単位。1つの管理アカウント、
+Root、OU、メンバーアカウントから構成される。
+
+OU（Organizational Unit）は、Organization 内のアカウントを用途や管理ルールごとにまとめる
+ためのグループ。OU 自体は AWS アカウントではなく、リソースの作成や請求は発生しない。
+
+| 項目 | Organization | OU |
+|---|---|---|
+| 役割 | 複数アカウント全体の管理 | アカウントの分類とポリシー適用 |
+| 作成数 | 管理アカウントにつき1つ | Organization 内に複数作成可能 |
+| 含められるもの | Root、OU、AWS アカウント | 子 OU、メンバーアカウント |
+| 階層 | 最上位 | Root または別の OU の下 |
+
+簡単な構成例:
+
+```text
+Organization
+└── Root
+    ├── 管理アカウント
+    ├── Production OU
+    │   ├── 本番アカウント
+    │   └── 共通サービスアカウント
+    ├── Development OU
+    │   └── 開発アカウント
+    └── Sandbox OU
+        └── 検証アカウント
+```
+
+OU にポリシーを設定すると、配下の子 OU とメンバーアカウントへ継承される。管理アカウントは
+常に Root に置かれ、OU へ移動できない。
+
 ### 1. AWS Organizations の作成
 
 最初に作成した AWS アカウントが Organizations の管理アカウントになる。
 
 ```bash
-aws-cli-go --profile main-account organization setup
-aws-cli-go --profile main-account organization show
+aws-cli-go organization setup
+aws-cli-go organization show
 ```
 
 `organization setup` は、Organizations が存在しない場合に全機能モードで作成する。
@@ -67,30 +100,29 @@ OU は組織図ではなく、同じ管理ルールを適用するアカウン�
 まずは `Production`、`Development`、`Sandbox` など、用途の異なる単位に分ける。
 
 ```bash
-aws-cli-go --profile main-account ou create "Production"
-aws-cli-go --profile main-account ou create "Development"
-aws-cli-go --profile main-account ou create "Sandbox"
-aws-cli-go --profile main-account ou list
+aws-cli-go ou create "Production"
+aws-cli-go ou create "Development"
+aws-cli-go ou create "Sandbox"
+aws-cli-go ou list
 ```
 
-`--parent` を省略すると Root 直下に作成する。OU の下に OU を作る場合は、親 OU の ID を
-指定する。
+`--parent` を省略すると Root 直下に作成する。OU の下に OU を作る場合は、親 OU の ID を 指定する。
 
 ```bash
-aws-cli-go --profile main-account ou create \
+aws-cli-go ou create \
   --parent "ou-xxxx-parent" "TeamA"
 ```
 
-### 3. メンバーアカウントの追加
+### 3. AWSアカウントの追加
 
-アカウントごとに、他の AWS アカウントで使用していないメールアドレスを指定する。
+AWSアカウントごとに、他の AWS アカウントで使用していないメールアドレスを指定する。
+移動先は `--ou <OU ID>` または `--ou-name <OU名>` で指定する。両方は同時に指定できない。
 
 ```bash
-aws-cli-go --profile main-account account create \
-  --email "aws+production@example.com" \
-  --name "production" \
-  --ou "ou-xxxx-production" \
-  --access-profile "production"
+aws-cli-go account create \
+  --email "aws+system-a@example.com" \
+  --name "systemA" \
+  --ou-name "Production"
 ```
 
 ### 4. アカウントの確認と接続
@@ -112,9 +144,12 @@ aws-cli-go --profile main-account access setup \
 ### 5. アカウントを OU 間で移動する
 
 ```bash
-aws-cli-go --profile main-account account move \
-  "123456789012" "ou-xxxx-destination"
+aws-cli-go account move \
+  "123456789012" "Production"
 ```
+
+移動先にはOU名または `ou-...` 形式のOU IDを指定できる。同じ名前のOUが複数ある場合は、
+OU IDを指定する。
 
 移動先 OU にポリシーが設定されている場合、移動したアカウントはその OU と上位 OU の
 ポリシーを継承する。移動前に、必要な操作が禁止されないことを確認する。
